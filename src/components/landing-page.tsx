@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 
 const STEPS = [
@@ -245,137 +244,133 @@ export function LandingPage() {
   const step = STEPS[active] ?? STEPS[0];
 
   return (
-    <div className="vc-shell vc-landing">
-      <div className="vc-landing-glow" aria-hidden="true" />
+    <div className="vc-shell vc-landing vc-folio">
+      <div className="vc-folio-rules" aria-hidden="true" />
+      <p className="vc-folio-spine" aria-hidden="true">
+        Biblioteca · fichas · citas
+      </p>
 
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-5 md:px-6">
-        <div>
-          <p className="vc-kicker">Demo de portafolio</p>
-          <p className="font-serif text-2xl text-[var(--vc-text)]">VectorChat</p>
-        </div>
-        <nav className="flex flex-wrap items-center gap-2" aria-label="Principal">
-          <a href="#para-quien" className="vc-button-ghost">
-            En simple
-          </a>
-          <a href="#pasos" className="vc-button-ghost">
-            Paso a paso
-          </a>
+      <header className="vc-folio-header">
+        <a href="#inicio" className="vc-folio-mark">
+          <span className="vc-folio-stamp">VC</span>
+          <span>
+            <span className="vc-kicker">Mostrador de consulta</span>
+            <span className="vc-folio-name">VectorChat</span>
+          </span>
+        </a>
+        <nav className="vc-folio-nav" aria-label="Principal">
+          <a href="#para-quien">En simple</a>
+          <a href="#pasos">Paso a paso</a>
           <ButtonLink href="/chat">Probar el chat</ButtonLink>
         </nav>
       </header>
 
-      <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-col gap-16 overflow-x-clip px-4 pb-20 md:px-6">
-        <section className="vc-hero grid items-center gap-8 lg:grid-cols-[1.05fr_0.95fr]">
-          <div className="vc-reveal">
-            <Badge>Explicado sin tecnicismos</Badge>
-            <h1 className="mt-5 max-w-3xl font-serif text-[clamp(2.4rem,6vw,4rem)] leading-[1.02] text-[var(--vc-text)]">
-              VectorChat
+      <main className="vc-folio-main">
+        <section id="inicio" className="vc-folio-hero">
+          <div className="vc-folio-hero-copy vc-reveal">
+            <p className="vc-folio-index">Ficha 00 · para quien llega sin saber nada</p>
+            <h1>
+              Un chat que
+              <em> no se inventa</em>
+              <span> la página.</span>
             </h1>
-            <p className="mt-4 max-w-xl text-xl leading-8 text-[var(--vc-muted)]">
-              Un chat que responde con tus documentos… y te muestra de dónde salió cada
-              dato.
+            <p className="vc-folio-lead">
+              VectorChat lee tus documentos, busca el trozo que responde y te enseña
+              exactamente de dónde salió cada dato.
             </p>
-            <p className="mt-4 max-w-xl text-base leading-7 text-[var(--vc-faint)]">
-              No hace falta saber qué es una base vectorial. Aquí te lo contamos como si
-              fuera una biblioteca inteligente.
-            </p>
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="vc-folio-actions">
               <ButtonLink href="/chat">Entrar al chat</ButtonLink>
               <a href="#pasos" className="vc-button-ghost">
                 Ver cómo funciona
               </a>
             </div>
+            <p className="vc-folio-aside-note">
+              No hace falta saber qué es una base vectorial. Piensa en una biblioteca
+              que te deja mirar el libro.
+            </p>
           </div>
 
-          <aside className="vc-hero-stage vc-reveal vc-reveal-delay">
-            <div className="vc-hero-orbit" aria-hidden="true" />
-            <div className="vc-hero-card">
-              <p className="vc-kicker">En una frase</p>
-              <p className="mt-3 font-serif text-2xl leading-snug text-[var(--vc-text)]">
-                Preguntas → busca en documentos → responde con citas.
-              </p>
-              <div className="mt-5 space-y-3">
-                <div className="vc-mini-flow">
-                  <span>Documento</span>
-                  <span className="vc-mini-arrow" />
-                  <span>Trocitos</span>
-                  <span className="vc-mini-arrow" />
-                  <span>Respuesta</span>
-                </div>
-                <p className="text-sm leading-6 text-[var(--vc-muted)]">
-                  Si el chat dice “79 USD”, puedes abrir la cita [1] y ver el párrafo
-                  exacto del documento.
-                </p>
-              </div>
-            </div>
+          <aside className="vc-ticket vc-reveal vc-reveal-delay" aria-label="Ejemplo de cita">
+            <div className="vc-ticket-hole" aria-hidden="true" />
+            <p className="vc-ticket-kicker">Boleta de préstamo</p>
+            <p className="vc-ticket-q">¿Cuánto cuesta el plan Pro?</p>
+            <div className="vc-ticket-rule" />
+            <p className="vc-ticket-a">
+              El plan Pro cuesta <strong>79 USD</strong> al mes.
+              <span className="vc-ticket-cite">[1]</span>
+            </p>
+            <p className="vc-ticket-src">FAQ de Nimbus Analytics · fragmento 1</p>
+            <div className="vc-ticket-stamp">Con evidencia</div>
+            <ol className="vc-ticket-path">
+              <li>Pregunta</li>
+              <li>Busca</li>
+              <li>Cita</li>
+            </ol>
           </aside>
         </section>
 
-        <section id="para-quien" className="vc-reveal grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
+        <section className="vc-folio-strip" aria-label="Recorrido corto">
+          <span>Documento</span>
+          <span>Trocito</span>
+          <span>Números</span>
+          <span>Parecido</span>
+          <span>Cita</span>
+        </section>
+
+        <section id="para-quien" className="vc-folio-spread vc-reveal">
           <div>
-            <p className="vc-kicker">Para personas nuevas</p>
-            <h2 className="mt-2 font-serif text-3xl text-[var(--vc-text)]">
-              ¿Qué problema resuelve?
-            </h2>
+            <p className="vc-folio-index">01 · el problema</p>
+            <h2>Un chat normal a veces inventa.</h2>
           </div>
-          <div className="space-y-4 text-base leading-7 text-[var(--vc-muted)]">
+          <div className="vc-folio-prose">
             <p>
-              Un chatbot normal a veces inventa. VectorChat primero busca en una base de
-              conocimiento (tus PDFs, guías o FAQs) y después responde.
+              VectorChat no responde de memoria. Primero abre la carpeta de documentos
+              —PDFs, guías o preguntas frecuentes— y solo entonces escribe.
             </p>
             <p>
-              Esa forma de trabajar se llama RAG. Traducción libre:{" "}
-              <strong className="font-semibold text-[var(--vc-text)]">
-                recuperar información y luego generar la respuesta
-              </strong>
-              .
+              Esa forma de trabajar se llama RAG. En cristiano:{" "}
+              <strong>buscar primero y explicar después</strong>.
             </p>
             <p>
-              La “base de datos vectorial” es solo el cajón donde se guardan esos trozos
-              convertidos en números, para encontrarlos por parecido.
+              La base de datos vectorial es el cajón donde esos trozos quedan guardados
+              como números, para encontrarlos por parecido y no solo por la palabra exacta.
             </p>
           </div>
         </section>
 
-        <section className="vc-metaphor vc-reveal">
-          <div className="vc-metaphor-copy">
-            <p className="vc-kicker">Metáfora</p>
-            <h2 className="mt-2 font-serif text-3xl text-[var(--vc-text)]">
-              Piensa en una biblioteca
-            </h2>
-            <ul className="mt-5 space-y-3 text-base leading-7 text-[var(--vc-muted)]">
-              <li>
-                <strong className="text-[var(--vc-text)]">Los libros</strong> son tus
-                documentos.
-              </li>
-              <li>
-                <strong className="text-[var(--vc-text)]">Las sticky notes</strong> son los
-                trozos (chunks).
-              </li>
-              <li>
-                <strong className="text-[var(--vc-text)]">El mapa de estanterías</strong> es
-                la base vectorial.
-              </li>
-              <li>
-                <strong className="text-[var(--vc-text)]">El bibliotecario</strong> es el
-                chat: busca, lee y te responde mostrando la página.
-              </li>
-            </ul>
+        <section className="vc-folio-catalog vc-reveal">
+          <div className="vc-folio-catalog-head">
+            <p className="vc-folio-index">02 · la metáfora</p>
+            <h2>Piensa en una biblioteca</h2>
           </div>
-          <div className="vc-metaphor-visual" aria-hidden="true">
-            <div className="vc-shelf vc-shelf-a" />
-            <div className="vc-shelf vc-shelf-b" />
-            <div className="vc-shelf vc-shelf-c" />
-            <div className="vc-note vc-note-1">precio</div>
-            <div className="vc-note vc-note-2">plan Pro</div>
-            <div className="vc-note vc-note-3">79 USD</div>
+          <div className="vc-catalog-cards">
+            <article>
+              <span>A</span>
+              <h3>Los libros</h3>
+              <p>Son tus documentos. Si no están en la sala, el chat no puede citarlos.</p>
+            </article>
+            <article>
+              <span>B</span>
+              <h3>Las fichas</h3>
+              <p>Son los trocitos. Cada uno guarda una idea útil, no el libro entero.</p>
+            </article>
+            <article>
+              <span>C</span>
+              <h3>El mapa</h3>
+              <p>Es la base vectorial: dice qué fichas quedan cerca de tu pregunta.</p>
+            </article>
+            <article>
+              <span>D</span>
+              <h3>El bibliotecario</h3>
+              <p>Es el chat. Busca, lee y te responde mostrando la página.</p>
+            </article>
           </div>
         </section>
 
-        <section id="pasos" className="vc-steps-panel">
+        <section id="pasos" className="vc-steps-panel vc-folio-steps">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="vc-kicker">Guía animada</p>
+              <p className="vc-folio-index">03 · la guía</p>
               <h2 className="mt-2 font-serif text-3xl text-[var(--vc-text)] md:text-4xl">
                 Cómo funciona, paso a paso
               </h2>
@@ -531,43 +526,36 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="vc-reveal grid gap-4 md:grid-cols-3">
-          <article className="vc-panel p-5">
-            <p className="vc-kicker">Pieza 1</p>
-            <h2 className="mt-2 font-serif text-xl text-[var(--vc-text)]">
-              Base de conocimiento
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-[var(--vc-muted)]">
-              Aquí viven los documentos. Puedes indexar texto nuevo y borrar lo que tú
-              hayas subido. Los ejemplos de la demo se quedan para que siempre haya algo
-              que preguntar.
+        <section className="vc-folio-pieces vc-reveal">
+          <article>
+            <p className="vc-folio-index">Sala</p>
+            <h2>Base de conocimiento</h2>
+            <p>
+              Aquí viven los documentos. Puedes agregar texto nuevo y borrar lo que tú
+              hayas subido. Los ejemplos se quedan para que siempre haya algo que preguntar.
             </p>
           </article>
-          <article className="vc-panel p-5">
-            <p className="vc-kicker">Pieza 2</p>
-            <h2 className="mt-2 font-serif text-xl text-[var(--vc-text)]">
-              Chat con citas
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-[var(--vc-muted)]">
+          <article>
+            <p className="vc-folio-index">Mostrador</p>
+            <h2>Chat con citas</h2>
+            <p>
               La respuesta aparece poco a poco. Cuando veas [1] o [2], haz clic: se abre el
               fragmento exacto que usó el asistente.
             </p>
           </article>
-          <article className="vc-panel p-5">
-            <p className="vc-kicker">Pieza 3</p>
-            <h2 className="mt-2 font-serif text-xl text-[var(--vc-text)]">
-              Inspector RAG
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-[var(--vc-muted)]">
+          <article>
+            <p className="vc-folio-index">Lupa</p>
+            <h2>Inspector RAG</h2>
+            <p>
               Es el panel de transparencia. Muestra qué trozos recuperó, qué tan parecidos
-              son y de qué documento salieron. Puedes subir o bajar el Top-K y el umbral.
+              son y de qué documento salieron.
             </p>
           </article>
         </section>
 
-        <section className="vc-glossary vc-reveal">
+        <section className="vc-glossary vc-folio-glossary vc-reveal">
           <div>
-            <p className="vc-kicker">Diccionario rápido</p>
+            <p className="vc-folio-index">04 · diccionario</p>
             <h2 className="mt-2 font-serif text-3xl text-[var(--vc-text)]">
               Palabras raras, en humano
             </h2>
@@ -613,9 +601,9 @@ export function LandingPage() {
           </dl>
         </section>
 
-        <section className="vc-cta vc-reveal">
+        <section className="vc-cta vc-folio-cta vc-reveal">
           <div>
-            <p className="vc-kicker">Listo para probar</p>
+            <p className="vc-folio-index">05 · el mostrador</p>
             <h2 className="mt-2 font-serif text-3xl text-[var(--vc-text)] md:text-4xl">
               Abre el chat y pregunta algo real
             </h2>

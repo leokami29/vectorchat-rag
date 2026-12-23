@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { CitationText } from "@/components/citation-text";
 import { LIMITS } from "@/lib/rag/limits";
@@ -15,6 +15,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   chunks?: RetrievedChunk[];
+  failed?: boolean;
 }
 
 function apiError(payload: { error?: string }, fallback: string): string {
@@ -42,16 +43,21 @@ export function VectorChatApp() {
   const [threshold, setThreshold] = useState<number>(LIMITS.defaultThreshold);
   const [chunkSize, setChunkSize] = useState<number>(LIMITS.defaultChunkSize);
   const [overlap, setOverlap] = useState<number>(LIMITS.defaultOverlap);
-  const [inspectorMode, setInspectorMode] = useState<"auto" | "open" | "closed">("auto");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorHidden, setInspectorHidden] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [activeChunks, setActiveChunks] = useState<RetrievedChunk[]>([]);
   const [highlightCitation, setHighlightCitation] = useState<number | null>(null);
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [selectedDoc, setSelectedDoc] = useState<DocumentDetail | null>(null);
   const [ingesting, setIngesting] = useState(false);
+  const [showJump, setShowJump] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const stickToBottom = useRef(true);
   const [fileLabel, setFileLabel] = useState("Ningún archivo seleccionado");
 
   async function refreshLibrary() {
@@ -112,19 +118,63 @@ export function VectorChatApp() {
 
   useEffect(() => {
     const node = messagesRef.current;
-    if (!node) {
+    if (!node || !stickToBottom.current) {
       return;
     }
     node.scrollTop = node.scrollHeight;
+    setShowJump(false);
   }, [messages, busy]);
 
+  useEffect(() => {
+    if (!highlightCitation) {
+      return;
+    }
+    const target = document.getElementById(`cita-${highlightCitation}`);
+    target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [highlightCitation, inspectorOpen]);
+
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        setSidebarOpen(false);
+        setInspectorOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function onMessagesScroll() {
+    const node = messagesRef.current;
+    if (!node) {
+      return;
+    }
+    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+    const nearBottom = distance < 80;
+    stickToBottom.current = nearBottom;
+    setShowJump(!nearBottom && messages.length > 0);
+  }
+
+  function jumpToLatest() {
+    const node = messagesRef.current;
+    if (!node) {
+      return;
+    }
+    stickToBottom.current = true;
+    node.scrollTop = node.scrollHeight;
+    setShowJump(false);
+  }
+
+  function resizeComposer() {
+    const node = composerRef.current;
+    if (!node) {
+      return;
+    }
+    node.style.height = "auto";
+    node.style.height = `${Math.min(node.scrollHeight, 140)}px`;
+  }
+
   const starters = status?.starterQuestions ?? [];
-  const inspectorClass =
-    inspectorMode === "open"
-      ? "flex"
-      : inspectorMode === "closed"
-        ? "hidden"
-        : "hidden xl:flex";
 
   async function ask(question: string) {
     const message = question.trim();
@@ -135,6 +185,8 @@ export function VectorChatApp() {
     setBusy(true);
     setError(null);
     setDraft("");
+    stickToBottom.current = true;
+    requestAnimationFrame(resizeComposer);
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
       role: "user",
@@ -195,7 +247,6 @@ export function VectorChatApp() {
             retrieved.chunks = payload.chunks;
             setActiveChunks(payload.chunks);
             setHighlightCitation(null);
-            setInspectorMode((mode) => (mode === "closed" ? "closed" : "auto"));
           }
           if (eventName === "token" && payload.text) {
             answer += payload.text;
@@ -233,12 +284,13 @@ export function VectorChatApp() {
       setMessages((current) =>
         current.map((item) =>
           item.id === assistantId && !item.content
-            ? { ...item, content: messageText }
+            ? { ...item, content: messageText, failed: true }
             : item,
         ),
       );
     } finally {
       setBusy(false);
+      composerRef.current?.focus();
     }
   }
 
@@ -324,85 +376,131 @@ export function VectorChatApp() {
     void ask(draft);
   }
 
+  function onComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void ask(draft);
+    }
+  }
+
+  function openCitation(citation: number, chunks?: RetrievedChunk[]) {
+    setHighlightCitation(citation);
+    setInspectorOpen(true);
+    setSidebarOpen(false);
+    if (chunks) {
+      setActiveChunks(chunks);
+    }
+  }
+
   const thresholdLabel = useMemo(() => `${Math.round(threshold * 100)}%`, [threshold]);
+  const overlayOpen = sidebarOpen || inspectorOpen;
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[var(--vc-canvas)] text-[var(--vc-text)]">
-      <header className="shrink-0 border-b border-[var(--vc-line)] bg-[var(--vc-surface)]/90 px-4 py-3 backdrop-blur md:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-[var(--vc-signal)]">
-              Portafolio RAG
+    <div className="vc-chat">
+      <header className="vc-chat-header">
+        <div className="vc-chat-brand">
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--vc-signal)]">
+              Chat interactivo
             </p>
-            <h1 className="font-serif text-2xl tracking-tight text-[var(--vc-text)] md:text-3xl">
+            <h1 className="truncate font-serif text-xl tracking-tight text-[var(--vc-text)] sm:text-2xl">
               VectorChat
             </h1>
-            <p className="text-sm text-[var(--vc-muted)]">
-              Asistente RAG con Base de Datos Vectorial
-            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="rounded-full border border-[var(--vc-signal)]/30 bg-[var(--vc-signal)]/10 px-3 py-1.5 text-xs text-[var(--vc-signal-text)]">
-              {status?.label ?? "Preparando el motor vectorial…"}
-            </div>
-            <Link
-              href="/"
-              className="rounded-full border border-[var(--vc-line)] px-3 py-1.5 text-xs text-[var(--vc-text)]"
-            >
-              Volver a la presentación
-            </Link>
+          <Link href="/" className="vc-chat-link">
+            Presentación
+          </Link>
+        </div>
+
+        <div className="vc-chat-tools">
+          <button
+            type="button"
+            className="vc-chat-chip"
+            onClick={() => setStatusOpen((open) => !open)}
+            aria-expanded={statusOpen}
+          >
+            {status?.label ?? "Preparando el motor…"}
+          </button>
+          <div className="vc-chat-actions">
             <button
               type="button"
-              className="rounded-full border border-[var(--vc-line)] px-3 py-1.5 text-xs text-[var(--vc-text)] lg:hidden"
+              className="vc-chat-chip vc-show-below-lg"
               onClick={() => {
-                setSidebarOpen((open) => !open);
-                setInspectorMode("closed");
+                setSidebarOpen(true);
+                setInspectorOpen(false);
               }}
             >
-              Base de conocimiento
+              Documentos
             </button>
             <button
               type="button"
-              className="rounded-full border border-[var(--vc-line)] px-3 py-1.5 text-xs text-[var(--vc-text)]"
-              onClick={() =>
-                setInspectorMode((mode) => {
-                  if (mode === "open") {
-                    return "closed";
-                  }
-                  if (mode === "closed") {
-                    return "open";
-                  }
-                  return window.innerWidth >= 1280 ? "closed" : "open";
-                })
-              }
+              className="vc-chat-chip vc-show-below-xl"
+              onClick={() => {
+                setInspectorOpen(true);
+                setSidebarOpen(false);
+              }}
             >
-              <span className="xl:hidden">
-                {inspectorMode === "open" ? "Cerrar inspector" : "Inspector RAG"}
-              </span>
-              <span className="hidden xl:inline">
-                {inspectorMode === "closed" ? "Inspector RAG" : "Ocultar inspector"}
-              </span>
+              Inspector
+              {activeChunks.length > 0 ? ` · ${activeChunks.length}` : ""}
             </button>
+            <button
+              type="button"
+              className="vc-chat-chip vc-show-xl"
+              onClick={() => setInspectorHidden((hidden) => !hidden)}
+            >
+              {inspectorHidden ? "Mostrar inspector" : "Ocultar inspector"}
+            </button>
+            {messages.length > 0 ? (
+              <button
+                type="button"
+                className="vc-chat-chip"
+                onClick={() => {
+                  setMessages([]);
+                  setActiveChunks([]);
+                  setHighlightCitation(null);
+                  setError(null);
+                }}
+              >
+                Nueva conversación
+              </button>
+            ) : null}
           </div>
         </div>
-        {status ? (
-          <p className="mt-2 max-w-4xl text-xs leading-5 text-[var(--vc-muted)]">
-            {status.detail}
-          </p>
+        {statusOpen && status ? (
+          <p className="vc-chat-detail">{status.detail}</p>
         ) : null}
       </header>
 
       {error ? (
-        <div className="shrink-0 border-b border-[var(--vc-danger-line)] bg-[var(--vc-danger-bg)] px-4 py-2 text-sm text-[var(--vc-danger-text)]">
-          {error}
+        <div className="vc-chat-error" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)}>
+            Cerrar
+          </button>
         </div>
       ) : null}
 
-      <div className="relative grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)_340px]">
+      <div
+        className={`vc-chat-grid ${overlayOpen ? "vc-chat-grid-overlay" : ""} ${
+          inspectorOpen ? "vc-chat-grid-inspector" : ""
+        } ${inspectorHidden ? "vc-chat-grid-wide" : ""}`}
+      >
+        {overlayOpen ? (
+          <button
+            type="button"
+            className="vc-chat-backdrop"
+            aria-label="Cerrar panel"
+            onClick={() => {
+              setSidebarOpen(false);
+              setInspectorOpen(false);
+            }}
+          />
+        ) : null}
+
         <aside
-          className={`${sidebarOpen ? "flex" : "hidden"} absolute inset-0 z-20 min-h-0 flex-col overflow-y-auto border-b border-[var(--vc-line)] bg-[var(--vc-surface)] p-4 lg:static lg:flex lg:border-b-0 lg:border-r`}
+          className={`vc-chat-side ${sidebarOpen ? "vc-chat-side-open" : ""}`}
         >
-          <div className="mb-4 flex items-end justify-between">
+          <div className="mb-4 flex items-start justify-between gap-3">
             <div>
               <h2 className="font-serif text-lg text-[var(--vc-text)]">Base de conocimiento</h2>
               <p className="text-xs text-[var(--vc-muted)]">
@@ -411,6 +509,13 @@ export function VectorChatApp() {
                   : "Cargando índice…"}
               </p>
             </div>
+            <button
+              type="button"
+              className="vc-chat-chip vc-chat-close vc-show-below-lg"
+              onClick={() => setSidebarOpen(false)}
+            >
+              Cerrar
+            </button>
           </div>
 
           <div className="space-y-2">
@@ -425,20 +530,20 @@ export function VectorChatApp() {
                   onClick={() => void openDocument(document.id)}
                 >
                   <h3 className="text-sm font-medium text-[var(--vc-text)]">{document.title}</h3>
-                  <p className="mt-1 font-mono text-[11px] text-[var(--vc-muted)]">
+                  <p className="mt-1 break-all font-mono text-[11px] text-[var(--vc-muted)]">
                     {document.chunkCount}{" "}
                     {document.chunkCount === 1 ? "fragmento" : "fragmentos"} ·{" "}
                     {document.sourceName}
                   </p>
                 </button>
-                <div className="mt-2 flex items-center justify-between">
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <span className="rounded-full bg-[var(--vc-signal-soft)] px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--vc-signal-text)]">
                     {document.isSample ? "Ejemplo" : "Personalizado"}
                   </span>
                   {document.isSample ? null : (
                     <button
                       type="button"
-                      className="text-xs text-[var(--vc-danger)] hover:text-[var(--vc-text)]"
+                      className="min-h-10 px-2 text-xs text-[var(--vc-danger)]"
                       onClick={() => void removeDocument(document.id)}
                     >
                       Eliminar
@@ -473,9 +578,13 @@ export function VectorChatApp() {
           ) : null}
 
           <div className="mt-5 space-y-3 rounded-xl border border-[var(--vc-line)] bg-[var(--vc-raised)] p-3">
-            <h3 className="text-sm font-medium text-[var(--vc-text)]">Indexar documento</h3>
+            <h3 className="text-sm font-medium text-[var(--vc-text)]">Agregar un documento</h3>
+            <p className="text-xs leading-5 text-[var(--vc-muted)]">
+              Sube un archivo o pega un texto. VectorChat lo parte en fragmentos y lo deja
+              listo para preguntar.
+            </p>
             <label className="block text-xs text-[var(--vc-muted)]">
-              Tamaño de chunk: {chunkSize}
+              Tamaño de cada fragmento: {chunkSize}
               <input
                 type="range"
                 min={LIMITS.minChunkSize}
@@ -487,7 +596,7 @@ export function VectorChatApp() {
               />
             </label>
             <label className="block text-xs text-[var(--vc-muted)]">
-              Solapamiento: {overlap}
+              Cuánto se solapan: {overlap}
               <input
                 type="range"
                 min={LIMITS.minOverlap}
@@ -498,7 +607,7 @@ export function VectorChatApp() {
                 className="mt-1 w-full accent-[var(--vc-signal)]"
               />
             </label>
-            <label className="block cursor-pointer rounded-lg border border-dashed border-[var(--vc-signal)]/40 bg-[var(--vc-canvas)] px-3 py-2 text-xs text-[var(--vc-signal-text)]">
+            <label className="block cursor-pointer rounded-lg border border-dashed border-[var(--vc-signal)]/40 bg-[var(--vc-canvas)] px-3 py-3 text-xs text-[var(--vc-signal-text)]">
               Elegir archivo .txt, .md o .pdf
               <input
                 ref={fileRef}
@@ -513,52 +622,65 @@ export function VectorChatApp() {
                   }
                 }}
               />
-              <span className="mt-1 block text-[var(--vc-muted)]">{fileLabel}</span>
+              <span className="mt-1 block break-all text-[var(--vc-muted)]">
+                {ingesting ? "Indexando…" : fileLabel}
+              </span>
             </label>
             <input
               value={pasteTitle}
               onChange={(event) => setPasteTitle(event.target.value)}
               placeholder="Título del texto"
-              className="w-full rounded-lg border border-[var(--vc-line)] bg-[var(--vc-canvas)] px-3 py-2 text-sm outline-none focus:border-[var(--vc-signal)]"
+              className="vc-field"
             />
             <textarea
               value={pasteText}
               onChange={(event) => setPasteText(event.target.value)}
               placeholder="Pega aquí un texto para indexarlo"
               rows={4}
-              className="w-full rounded-lg border border-[var(--vc-line)] bg-[var(--vc-canvas)] px-3 py-2 text-sm outline-none focus:border-[var(--vc-signal)]"
+              className="vc-field"
             />
             <button
               type="button"
               disabled={ingesting || !pasteTitle.trim() || !pasteText.trim()}
               onClick={() => void ingestJson()}
-              className="w-full rounded-lg bg-[var(--vc-signal)] px-3 py-2 text-sm font-medium text-[var(--vc-signal-ink)] disabled:opacity-40"
+              className="w-full rounded-lg bg-[var(--vc-signal)] px-3 py-3 text-sm font-medium text-[var(--vc-signal-ink)] disabled:opacity-40"
             >
-              {ingesting ? "Indexando…" : "Calcular embeddings e indexar"}
+              {ingesting ? "Indexando…" : "Guardar en la base"}
             </button>
           </div>
         </aside>
 
-        <main className="flex min-h-0 flex-col">
-          <div ref={messagesRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 md:px-6">
+        <main className="vc-chat-main">
+          <div
+            ref={messagesRef}
+            className="vc-chat-messages"
+            onScroll={onMessagesScroll}
+          >
             {messages.length === 0 ? (
-              <section className="mx-auto max-w-2xl rounded-2xl border border-[var(--vc-line)] bg-[var(--vc-raised)] p-5">
-                <h2 className="font-serif text-2xl text-[var(--vc-text)]">Pregunta a la base vectorial</h2>
+              <section className="vc-chat-empty">
+                <h2 className="font-serif text-2xl text-[var(--vc-text)]">
+                  Pregunta sobre los documentos
+                </h2>
                 <p className="mt-2 text-sm leading-6 text-[var(--vc-muted)]">
-                  Hay tres documentos de ejemplo ya indexados. Cada respuesta recupera
-                  fragmentos por similitud coseno y muestra las citas en el inspector RAG.
+                  Ya hay documentos de ejemplo. Elige una pregunta o escribe la tuya.
+                  La respuesta muestra de qué fragmento salió cada dato.
                 </p>
                 <div className="mt-4 flex flex-col gap-2">
-                  {starters.map((question) => (
-                    <button
-                      key={question}
-                      type="button"
-                      onClick={() => void ask(question)}
-                      className="rounded-xl border border-[var(--vc-line)] bg-[var(--vc-raised)] px-3 py-2 text-left text-sm text-[var(--vc-text)] transition hover:border-[var(--vc-signal)]/50"
-                    >
-                      {question}
-                    </button>
-                  ))}
+                  {starters.length === 0 ? (
+                    <p className="text-sm text-[var(--vc-faint)]">Cargando preguntas de ejemplo…</p>
+                  ) : (
+                    starters.map((question) => (
+                      <button
+                        key={question}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void ask(question)}
+                        className="vc-starter"
+                      >
+                        {question}
+                      </button>
+                    ))
+                  )}
                 </div>
               </section>
             ) : null}
@@ -566,66 +688,97 @@ export function VectorChatApp() {
             {messages.map((message) => (
               <article
                 key={message.id}
-                className={`mx-auto max-w-3xl rounded-2xl px-4 py-3 ${
-                  message.role === "user"
-                    ? "bg-[var(--vc-signal-soft)] text-[var(--vc-text)]"
-                    : "border border-[var(--vc-line)] bg-[var(--vc-raised)]"
-                }`}
+                className={`vc-bubble ${
+                  message.role === "user" ? "vc-bubble-user" : "vc-bubble-assistant"
+                } ${message.failed ? "vc-bubble-failed" : ""}`}
               >
                 <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--vc-muted)]">
                   {message.role === "user" ? "Tú" : "VectorChat"}
                 </p>
                 {message.role === "assistant" ? (
-                  <CitationText
-                    text={message.content || (busy ? "Recuperando fragmentos…" : "")}
-                    onCitationClick={(citation) => {
-                      setHighlightCitation(citation);
-                      setInspectorMode("open");
-                      setSidebarOpen(false);
-                      if (message.chunks) {
-                        setActiveChunks(message.chunks);
+                  message.content ? (
+                    <CitationText
+                      text={message.content}
+                      onCitationClick={(citation) =>
+                        openCitation(citation, message.chunks)
                       }
-                    }}
-                  />
+                    />
+                  ) : (
+                    <p className="vc-typing" aria-live="polite">
+                      Buscando en los documentos
+                      <span />
+                      <span />
+                      <span />
+                    </p>
+                  )
                 ) : (
                   <p className="text-[15px] leading-7">{message.content}</p>
                 )}
+                {message.role === "assistant" && message.chunks && message.chunks.length > 0 ? (
+                  <p className="mt-2 text-xs text-[var(--vc-faint)]">
+                    Toca una cita para ver el fragmento en el inspector.
+                  </p>
+                ) : null}
               </article>
             ))}
           </div>
 
-          <form
-            onSubmit={onSubmit}
-            className="shrink-0 border-t border-[var(--vc-line)] bg-[var(--vc-surface)] px-4 py-3 md:px-6"
-          >
-            <div className="mx-auto flex max-w-3xl gap-2">
-              <input
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="Escribe una pregunta sobre los documentos indexados"
-                className="flex-1 rounded-xl border border-[var(--vc-line)] bg-[var(--vc-canvas)] px-4 py-3 text-sm outline-none focus:border-[var(--vc-signal)]"
-              />
-              <button
-                type="submit"
-                disabled={busy || !draft.trim()}
-                className="rounded-xl bg-[var(--vc-accent)] px-4 py-3 text-sm font-medium text-[var(--vc-accent-ink)] disabled:opacity-40"
-              >
-                {busy ? "…" : "Enviar"}
-              </button>
-            </div>
+          {showJump ? (
+            <button type="button" className="vc-jump" onClick={jumpToLatest}>
+              Ir al final
+            </button>
+          ) : null}
+
+          <form onSubmit={onSubmit} className="vc-composer">
+            <label className="sr-only" htmlFor="pregunta">
+              Pregunta
+            </label>
+            <textarea
+              id="pregunta"
+              ref={composerRef}
+              rows={1}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                resizeComposer();
+              }}
+              onKeyDown={onComposerKey}
+              placeholder="Escribe una pregunta"
+              className="vc-composer-input"
+            />
+            <button
+              type="submit"
+              disabled={busy || !draft.trim()}
+              className="vc-composer-send"
+            >
+              {busy ? "…" : "Enviar"}
+            </button>
+            <p className="vc-composer-hint">Enter envía · Shift + Enter hace un salto de línea</p>
           </form>
         </main>
 
         <aside
-          className={`${inspectorClass} absolute inset-x-0 bottom-0 z-20 max-h-[72%] min-h-0 flex-col overflow-y-auto border-t border-[var(--vc-line)] bg-[var(--vc-surface)] p-4 xl:static xl:max-h-none xl:border-l xl:border-t-0`}
+          className={`vc-chat-inspector ${inspectorOpen ? "vc-chat-inspector-open" : ""}`}
         >
-          <h2 className="font-serif text-lg text-[var(--vc-text)]">Inspector RAG</h2>
-          <p className="mt-1 text-xs leading-5 text-[var(--vc-muted)]">
-            Fragmentos exactos usados en la última recuperación, con similitud coseno.
-          </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-lg text-[var(--vc-text)]">Inspector RAG</h2>
+              <p className="mt-1 text-xs leading-5 text-[var(--vc-muted)]">
+                Aquí ves los fragmentos que usó la última respuesta y qué tan parecidos
+                son a tu pregunta.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="vc-chat-chip vc-chat-close vc-show-below-xl"
+              onClick={() => setInspectorOpen(false)}
+            >
+              Cerrar
+            </button>
+          </div>
 
           <label className="mt-4 block text-xs text-[var(--vc-muted)]">
-            Top-K: {topK}
+            Cuántos fragmentos buscar: {topK}
             <input
               type="range"
               min={LIMITS.minTopK}
@@ -637,7 +790,7 @@ export function VectorChatApp() {
             />
           </label>
           <label className="mt-3 block text-xs text-[var(--vc-muted)]">
-            Umbral de similitud: {thresholdLabel}
+            Parecido mínimo: {thresholdLabel}
             <input
               type="range"
               min={0}
@@ -648,6 +801,9 @@ export function VectorChatApp() {
               className="mt-1 w-full accent-[var(--vc-accent)]"
             />
           </label>
+          <p className="mt-2 text-[11px] leading-4 text-[var(--vc-faint)]">
+            Estos controles se aplican en la siguiente pregunta.
+          </p>
 
           <div className="mt-4 space-y-3">
             {activeChunks.length === 0 ? (
@@ -661,6 +817,7 @@ export function VectorChatApp() {
                 return (
                   <article
                     key={chunk.id}
+                    id={`cita-${chunk.citation}`}
                     className={`rounded-xl border p-3 ${
                       active
                         ? "border-[var(--vc-signal)] bg-[var(--vc-signal-soft)]"
@@ -668,7 +825,9 @@ export function VectorChatApp() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <p className="font-mono text-xs text-[var(--vc-signal-text)]">[{chunk.citation}]</p>
+                      <p className="font-mono text-xs text-[var(--vc-signal-text)]">
+                        [{chunk.citation}]
+                      </p>
                       <p className="font-mono text-xs text-[var(--vc-accent)]">
                         {percent.toFixed(1)}%
                       </p>
@@ -683,7 +842,9 @@ export function VectorChatApp() {
                         style={{ width: `${percent}%` }}
                       />
                     </div>
-                    <p className="mt-2 text-xs leading-5 text-[var(--vc-muted)]">{chunk.content}</p>
+                    <p className="mt-2 break-words text-xs leading-5 text-[var(--vc-muted)]">
+                      {chunk.content}
+                    </p>
                   </article>
                 );
               })
