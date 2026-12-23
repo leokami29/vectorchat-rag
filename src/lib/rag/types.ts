@@ -1,7 +1,12 @@
 export type VectorStoreKind = "local" | "pgvector";
 export type EmbeddingKind = "local-tfidf" | "openai";
 export type GeneratorKind = "demo" | "openai";
-export type LlmProviderKind = "demo" | "openai" | "opencode-go" | "compatible";
+export type LlmProviderKind =
+  | "demo"
+  | "openai"
+  | "opencode-go"
+  | "openrouter"
+  | "compatible";
 
 export interface DocumentRecord {
   id: string;
@@ -9,6 +14,8 @@ export interface DocumentRecord {
   sourceName: string;
   content: string;
   isSample: boolean;
+  ownerId: string | null;
+  canDelete?: boolean;
   chunkCount: number;
   createdAt: string;
 }
@@ -38,6 +45,7 @@ export interface RetrievedChunk {
 export interface SearchOptions {
   topK: number;
   threshold: number;
+  documentIds?: string[];
 }
 
 export interface VectorStore {

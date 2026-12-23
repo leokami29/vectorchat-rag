@@ -7,6 +7,7 @@ export class IngestError extends Error {
     readonly status = 400,
   ) {
     super(message);
+    this.name = "IngestError";
   }
 }
 

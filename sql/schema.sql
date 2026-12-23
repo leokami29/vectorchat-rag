@@ -9,8 +9,11 @@ CREATE TABLE IF NOT EXISTS documents (
   source_name TEXT NOT NULL,
   content TEXT NOT NULL,
   is_sample BOOLEAN NOT NULL DEFAULT FALSE,
+  owner_id TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_id TEXT;
 
 CREATE TABLE IF NOT EXISTS document_chunks (
   id TEXT PRIMARY KEY,

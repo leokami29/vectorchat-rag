@@ -16,6 +16,7 @@ interface DocumentRow {
   source_name: string;
   content: string;
   is_sample: boolean;
+  owner_id: string | null;
   created_at: Date | string;
   chunk_count: string | number;
 }
@@ -80,19 +81,21 @@ export class PgVectorStore implements VectorStore {
     try {
       await client.query("BEGIN");
       await client.query(
-        `INSERT INTO documents (id, title, source_name, content, is_sample, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO documents (id, title, source_name, content, is_sample, owner_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (id) DO UPDATE SET
            title = EXCLUDED.title,
            source_name = EXCLUDED.source_name,
            content = EXCLUDED.content,
-           is_sample = EXCLUDED.is_sample`,
+           is_sample = EXCLUDED.is_sample,
+           owner_id = EXCLUDED.owner_id`,
         [
           document.id,
           document.title,
           document.sourceName,
           document.content,
           document.isSample,
+          document.ownerId,
           document.createdAt,
         ],
       );
@@ -146,7 +149,7 @@ export class PgVectorStore implements VectorStore {
   async listDocuments(): Promise<DocumentRecord[]> {
     await this.ensureReady();
     const result = await this.pool.query<DocumentRow>(
-      `SELECT d.id, d.title, d.source_name, d.content, d.is_sample, d.created_at,
+      `SELECT d.id, d.title, d.source_name, d.content, d.is_sample, d.owner_id, d.created_at,
               COUNT(c.id) AS chunk_count
        FROM documents d
        LEFT JOIN document_chunks c ON c.document_id = d.id
@@ -159,7 +162,7 @@ export class PgVectorStore implements VectorStore {
   async getDocument(id: string): Promise<DocumentRecord | null> {
     await this.ensureReady();
     const result = await this.pool.query<DocumentRow>(
-      `SELECT d.id, d.title, d.source_name, d.content, d.is_sample, d.created_at,
+      `SELECT d.id, d.title, d.source_name, d.content, d.is_sample, d.owner_id, d.created_at,
               COUNT(c.id) AS chunk_count
        FROM documents d
        LEFT JOIN document_chunks c ON c.document_id = d.id
@@ -208,15 +211,25 @@ export class PgVectorStore implements VectorStore {
     options: SearchOptions,
   ): Promise<RetrievedChunk[]> {
     await this.ensureReady();
+    if (options.documentIds && options.documentIds.length === 0) {
+      return [];
+    }
+    const scoped = Boolean(options.documentIds);
     const result = await this.pool.query<SearchRow>(
       `SELECT c.id, c.document_id, c.chunk_index, c.content, d.title,
               1 - (c.embedding <=> $1::vector) AS similarity
        FROM document_chunks c
        JOIN documents d ON d.id = c.document_id
        WHERE 1 - (c.embedding <=> $1::vector) >= $2
+         AND ($4::text[] IS NULL OR d.id = ANY($4::text[]))
        ORDER BY c.embedding <=> $1::vector
        LIMIT $3`,
-      [toPgVectorLiteral(queryEmbedding), options.threshold, options.topK],
+      [
+        toPgVectorLiteral(queryEmbedding),
+        options.threshold,
+        options.topK,
+        scoped ? options.documentIds : null,
+      ],
     );
 
     return result.rows.map((row, index) => ({
@@ -255,6 +268,7 @@ export class PgVectorStore implements VectorStore {
       sourceName: row.source_name,
       content: row.content,
       isSample: row.is_sample,
+      ownerId: row.owner_id,
       chunkCount: Number(row.chunk_count),
       createdAt: toIso(row.created_at),
     };

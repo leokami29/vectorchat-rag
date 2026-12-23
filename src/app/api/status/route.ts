@@ -12,14 +12,20 @@ export async function GET(request: Request) {
   }
 
   try {
-    const status = await getEngineStatus();
-    return privateJson({ ...status, starterQuestions: STARTER_QUESTIONS });
+    const status = await getEngineStatus(viewer.sub);
+    return privateJson(
+      { ...status, starterQuestions: STARTER_QUESTIONS },
+      200,
+      viewer,
+    );
   } catch (error) {
     if (error instanceof IngestError) {
-      return privateJson({ error: error.message }, error.status);
+      return privateJson({ error: error.message }, error.status, viewer);
     }
-    const message =
-      error instanceof Error ? error.message : "No se pudo leer el estado del motor.";
-    return privateJson({ error: message }, 500);
+    return privateJson(
+      { error: "No se pudo leer el estado del motor." },
+      500,
+      viewer,
+    );
   }
 }

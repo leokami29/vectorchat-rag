@@ -1,4 +1,9 @@
-import { privateJson, requireViewer } from "@/lib/rag/access";
+import {
+  privateJson,
+  publicError,
+  requireViewer,
+  type ViewerSession,
+} from "@/lib/rag/access";
 import {
   extractUploadedText,
   IngestError,
@@ -11,13 +16,15 @@ import {
   parseChunkOptions,
 } from "@/lib/rag/runtime";
 
-function errorResponse(error: unknown) {
+function errorResponse(error: unknown, viewer?: ViewerSession) {
   if (error instanceof IngestError) {
-    return privateJson({ error: error.message }, error.status);
+    return privateJson({ error: error.message }, error.status, viewer);
   }
-  const message =
-    error instanceof Error ? error.message : "No se pudo completar la operación.";
-  return privateJson({ error: message }, 500);
+  return privateJson(
+    { error: publicError(error, "No se pudo completar la operación.") },
+    500,
+    viewer,
+  );
 }
 
 export async function GET(request: Request) {
@@ -27,10 +34,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    const documents = await listDocuments();
-    return privateJson({ documents });
+    const documents = await listDocuments(viewer.sub);
+    return privateJson({ documents }, 200, viewer);
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, viewer);
   }
 }
 
@@ -57,13 +64,16 @@ export async function POST(request: Request) {
       const text = await extractUploadedText(file.name, bytes);
       const titleField = String(form.get("title") ?? "").trim();
       const options = parseChunkOptions(form.get("chunkSize"), form.get("overlap"));
-      const document = await ingestDocument({
-        title: titleField || titleFromFilename(file.name),
-        sourceName: file.name.split(/[/\\]/).pop() ?? "archivo",
-        content: text,
-        ...options,
-      });
-      return privateJson({ document }, 201);
+      const document = await ingestDocument(
+        {
+          title: titleField || titleFromFilename(file.name),
+          sourceName: file.name.split(/[/\\]/).pop() ?? "archivo",
+          content: text,
+          ...options,
+        },
+        viewer.sub,
+      );
+      return privateJson({ document }, 201, viewer);
     }
 
     const body = (await request.json()) as {
@@ -73,14 +83,17 @@ export async function POST(request: Request) {
       overlap?: number;
     };
     const options = parseChunkOptions(body.chunkSize, body.overlap);
-    const document = await ingestDocument({
-      title: body.title ?? "",
-      sourceName: "texto-pegado",
-      content: body.text ?? "",
-      ...options,
-    });
-    return privateJson({ document }, 201);
+    const document = await ingestDocument(
+      {
+        title: body.title ?? "",
+        sourceName: "texto-pegado",
+        content: body.text ?? "",
+        ...options,
+      },
+      viewer.sub,
+    );
+    return privateJson({ document }, 201, viewer);
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, viewer);
   }
 }

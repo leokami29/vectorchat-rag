@@ -1,4 +1,4 @@
-import { requireViewer } from "@/lib/rag/access";
+import { requireViewer, withViewerHeaders } from "@/lib/rag/access";
 import { IngestError } from "@/lib/rag/extract-text";
 import { LIMITS } from "@/lib/rag/limits";
 import {
@@ -51,7 +51,12 @@ export async function POST(request: Request) {
           }))
       : [];
 
-    const chunks = await retrieveChunks(message, options.topK, options.threshold);
+    const chunks = await retrieveChunks(
+      message,
+      options.topK,
+      options.threshold,
+      viewer.sub,
+    );
 
     const stream = new ReadableStream({
       async start(controller) {
@@ -61,7 +66,11 @@ export async function POST(request: Request) {
         };
 
         try {
-          send("retrieval", { chunks, topK: options.topK, threshold: options.threshold });
+          send("retrieval", {
+            chunks,
+            topK: options.topK,
+            threshold: options.threshold,
+          });
           for await (const token of streamAnswer({
             question: message,
             history,
@@ -70,12 +79,8 @@ export async function POST(request: Request) {
             send("token", { text: token });
           }
           send("done", { ok: true });
-        } catch (error) {
-          const detail =
-            error instanceof Error
-              ? error.message
-              : "No se pudo generar la respuesta.";
-          send("error", { error: detail });
+        } catch {
+          send("error", { error: "No se pudo generar la respuesta." });
         } finally {
           controller.close();
         }
@@ -83,23 +88,30 @@ export async function POST(request: Request) {
     });
 
     return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "private, no-store",
-      },
+      headers: withViewerHeaders(
+        {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "private, no-store",
+        },
+        viewer,
+      ),
     });
   } catch (error) {
     if (error instanceof IngestError) {
       return Response.json(
         { error: error.message },
-        { status: error.status, headers: { "Cache-Control": "private, no-store" } },
+        {
+          status: error.status,
+          headers: withViewerHeaders(undefined, viewer),
+        },
       );
     }
-    const message =
-      error instanceof Error ? error.message : "No se pudo iniciar el chat.";
     return Response.json(
-      { error: message },
-      { status: 500, headers: { "Cache-Control": "private, no-store" } },
+      { error: "No se pudo iniciar el chat." },
+      {
+        status: 500,
+        headers: withViewerHeaders(undefined, viewer),
+      },
     );
   }
 }

@@ -9,6 +9,7 @@ import {
   getOpenAIConfig,
   listProviderModels,
   openCodeChatCandidates,
+  openRouterChatCandidates,
   pickOpenCodeChatModel,
   type OpenAIConfig,
 } from "./openai-config";
@@ -18,6 +19,7 @@ import { SAMPLE_DOCUMENTS } from "./sample-documents";
 import type {
   ChatTurn,
   EmbeddingProvider,
+  DocumentRecord,
   EngineStatus,
   RetrievedChunk,
   VectorStore,
@@ -59,12 +61,11 @@ async function createStore(): Promise<{
     const store = new PgVectorStore(databaseUrl);
     await store.ensureReady();
     return { store, fallbackReason: null };
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "No se pudo abrir pgvector.";
+  } catch {
     return {
       store: new LocalVectorStore(),
-      fallbackReason: `pgvector no estuvo disponible (${message}). Se usa el VectorStore local.`,
+      fallbackReason:
+        "pgvector no estuvo disponible. Se usa el VectorStore local.",
     };
   }
 }
@@ -122,12 +123,10 @@ async function embedDocuments(
 ): Promise<number[][]> {
   try {
     return await state.embeddings.embedDocuments(texts);
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "el endpoint de embeddings falló";
+  } catch {
     await switchToLocalEmbeddings(
       state,
-      `El proveedor no entregó embeddings (${message}). Los vectores usan TF-IDF local y el chat sigue con el LLM en vivo.`,
+      "El proveedor no entregó embeddings. Los vectores usan TF-IDF local y el chat sigue con el LLM en vivo.",
     );
     return state.embeddings.embedDocuments(texts);
   }
@@ -136,12 +135,10 @@ async function embedDocuments(
 async function embedQuery(state: RuntimeState, text: string): Promise<number[]> {
   try {
     return await state.embeddings.embedQuery(text);
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "el endpoint de embeddings falló";
+  } catch {
     await switchToLocalEmbeddings(
       state,
-      `El proveedor no entregó embeddings (${message}). Los vectores usan TF-IDF local y el chat sigue con el LLM en vivo.`,
+      "El proveedor no entregó embeddings. Los vectores usan TF-IDF local y el chat sigue con el LLM en vivo.",
     );
     return state.embeddings.embedQuery(text);
   }
@@ -172,6 +169,7 @@ async function indexDocument(
     sourceName: string;
     content: string;
     isSample: boolean;
+    ownerId: string | null;
     chunkSize: number;
     overlap: number;
   },
@@ -190,8 +188,11 @@ async function indexDocument(
     );
   }
 
-  const counts = await state.store.count();
-  if (counts.chunks + pieces.length > LIMITS.maxChunksTotal) {
+  const documents = await state.store.listDocuments();
+  const activeChunks = documents
+    .filter((document) => document.isSample || document.ownerId)
+    .reduce((total, document) => total + document.chunkCount, 0);
+  if (activeChunks + pieces.length > LIMITS.maxChunksTotal) {
     throw new IngestError("La base vectorial alcanzó el máximo de fragmentos.");
   }
 
@@ -203,6 +204,7 @@ async function indexDocument(
       sourceName: input.sourceName,
       content: input.content,
       isSample: input.isSample,
+      ownerId: input.ownerId,
       createdAt: new Date().toISOString(),
     },
     pieces.map((content, index) => ({
@@ -230,6 +232,7 @@ async function seedSamples(state: RuntimeState): Promise<void> {
       sourceName: sample.sourceName,
       content: sample.content,
       isSample: true,
+      ownerId: null,
       chunkSize: LIMITS.defaultChunkSize,
       overlap: LIMITS.defaultOverlap,
     });
@@ -250,10 +253,14 @@ async function ensureRuntime(): Promise<RuntimeState> {
     } else if (
       state.openai &&
       !state.openai.supportsEmbeddings &&
-      state.openai.provider !== "opencode-go"
+      state.openai.provider !== "opencode-go" &&
+      state.openai.provider !== "openrouter"
     ) {
       state.embeddingFallback =
         "El proveedor no declara embeddings. Los vectores usan TF-IDF local.";
+    } else if (state.openai?.provider === "openrouter") {
+      state.embeddingFallback =
+        "OpenRouter Free usa vectores TF-IDF locales para no gastar en embeddings.";
     }
     if (state.openai?.provider === "opencode-go") {
       await resolveOpenCodeModel(state);
@@ -292,11 +299,13 @@ function shortProviderError(error: unknown): string {
   if (/invalid credential|authentication|unauthorized|401/i.test(message)) {
     return "la credencial no fue aceptada";
   }
+  if (/rate.?limit|too many requests|429/i.test(message)) {
+    return "el proveedor alcanzó su límite temporal";
+  }
   if (/session/i.test(message)) {
     return "faltó el identificador de sesión de OpenCode Go";
   }
-  const compact = message.replace(/\s+/g, " ").trim();
-  return compact.slice(0, 140) || "el proveedor no respondió";
+  return "el proveedor no respondió";
 }
 
 function engineLabel(state: RuntimeState): { label: string; detail: string } {
@@ -304,6 +313,17 @@ function engineLabel(state: RuntimeState): { label: string; detail: string } {
   const localVectors = state.embeddings.kind === "local-tfidf";
   const storeName =
     state.store.kind === "pgvector" ? "pgvector" : "vectores locales";
+
+  if (state.openai?.provider === "openrouter" && liveLlm) {
+    return {
+      label: `Motor: OpenRouter (Free) + ${storeName}`,
+      detail: `El chat corre en vivo contra OpenRouter Free con ${state.openai.chatModel}. Los vectores usan TF-IDF local para mantener la demo gratuita${
+        state.store.kind === "pgvector"
+          ? " y la búsqueda usa PostgreSQL con pgvector."
+          : " y la búsqueda coseno corre en el VectorStore local."
+      }`,
+    };
+  }
 
   if (state.openai?.provider === "opencode-go" && liveLlm) {
     const vectorNote = localVectors
@@ -350,9 +370,23 @@ function engineLabel(state: RuntimeState): { label: string; detail: string } {
   };
 }
 
-export async function getEngineStatus(): Promise<EngineStatus> {
+function isVisibleTo(document: DocumentRecord, viewerId: string): boolean {
+  return document.isSample || document.ownerId === viewerId;
+}
+
+function isActiveDocument(document: DocumentRecord): boolean {
+  return document.isSample || Boolean(document.ownerId);
+}
+
+export async function getEngineStatus(viewerId: string): Promise<EngineStatus> {
   const state = await ensureRuntime();
-  const counts = await state.store.count();
+  const documents = (await state.store.listDocuments()).filter((document) =>
+    isVisibleTo(document, viewerId),
+  );
+  const counts = {
+    documents: documents.length,
+    chunks: documents.reduce((total, document) => total + document.chunkCount, 0),
+  };
   const engine = engineLabel(state);
   return {
     store: state.store.kind,
@@ -377,20 +411,36 @@ export async function getEngineStatus(): Promise<EngineStatus> {
   };
 }
 
-export async function listDocuments() {
-  const state = await ensureRuntime();
-  return state.store.listDocuments();
+function publicDocument(document: DocumentRecord, viewerId: string) {
+  return {
+    id: document.id,
+    title: document.title,
+    sourceName: document.sourceName,
+    content: document.content,
+    isSample: document.isSample,
+    chunkCount: document.chunkCount,
+    createdAt: document.createdAt,
+    canDelete: !document.isSample && document.ownerId === viewerId,
+  };
 }
 
-export async function getDocumentDetail(id: string) {
+export async function listDocuments(viewerId: string) {
+  const state = await ensureRuntime();
+  const documents = await state.store.listDocuments();
+  return documents
+    .filter((document) => isVisibleTo(document, viewerId))
+    .map((document) => publicDocument(document, viewerId));
+}
+
+export async function getDocumentDetail(id: string, viewerId: string) {
   const state = await ensureRuntime();
   const document = await state.store.getDocument(id);
-  if (!document) {
+  if (!document || !isVisibleTo(document, viewerId)) {
     return null;
   }
   const chunks = await state.store.listChunks(id);
   return {
-    document,
+    document: publicDocument(document, viewerId),
     chunks: chunks.map((chunk) => ({
       id: chunk.id,
       chunkIndex: chunk.chunkIndex,
@@ -424,21 +474,32 @@ export function parseChunkOptions(chunkSize: unknown, overlap: unknown) {
   return { chunkSize: Math.floor(size), overlap: Math.floor(gap) };
 }
 
-export async function ingestDocument(input: {
-  title: string;
-  sourceName: string;
-  content: string;
-  chunkSize: number;
-  overlap: number;
-}) {
+export async function ingestDocument(
+  input: {
+    title: string;
+    sourceName: string;
+    content: string;
+    chunkSize: number;
+    overlap: number;
+  },
+  ownerId: string,
+) {
   assertTextLimits(input.title, input.content);
 
   return withLock(async () => {
     const state = await ensureRuntime();
-    const counts = await state.store.count();
-    if (counts.documents >= LIMITS.maxDocuments) {
+    const documents = await state.store.listDocuments();
+    const owned = documents.filter(
+      (document) => !document.isSample && document.ownerId === ownerId,
+    ).length;
+    if (owned >= LIMITS.maxDocumentsPerViewer) {
       throw new IngestError(
-        `Ya hay ${LIMITS.maxDocuments} documentos. Elimina uno personalizado para indexar otro.`,
+        `Ya tienes ${LIMITS.maxDocumentsPerViewer} documentos propios. Elimina uno para indexar otro.`,
+      );
+    }
+    if (documents.filter(isActiveDocument).length >= LIMITS.maxDocuments) {
+      throw new IngestError(
+        "La base de conocimiento está llena. Prueba de nuevo más tarde.",
       );
     }
 
@@ -449,20 +510,21 @@ export async function ingestDocument(input: {
       sourceName: input.sourceName,
       content: input.content.trim(),
       isSample: false,
+      ownerId,
       chunkSize: input.chunkSize,
       overlap: input.overlap,
     });
     await reindexLocalEmbeddings(state);
     const document = await state.store.getDocument(id);
-    return document;
+    return document ? publicDocument(document, ownerId) : null;
   });
 }
 
-export async function deleteCustomDocument(id: string) {
+export async function deleteCustomDocument(id: string, ownerId: string) {
   return withLock(async () => {
     const state = await ensureRuntime();
     const document = await state.store.getDocument(id);
-    if (!document) {
+    if (!document || (!document.isSample && document.ownerId !== ownerId)) {
       throw new IngestError("El documento no existe.", 404);
     }
     if (document.isSample) {
@@ -495,10 +557,14 @@ export async function retrieveChunks(
   question: string,
   topK: number,
   threshold: number,
+  viewerId: string,
 ): Promise<RetrievedChunk[]> {
   const state = await ensureRuntime();
+  const documentIds = (await state.store.listDocuments())
+    .filter((document) => isVisibleTo(document, viewerId))
+    .map((document) => document.id);
   const queryEmbedding = await embedQuery(state, question);
-  return state.store.search(queryEmbedding, { topK, threshold });
+  return state.store.search(queryEmbedding, { topK, threshold, documentIds });
 }
 
 export async function* streamAnswer(input: {
@@ -535,6 +601,9 @@ export async function* streamAnswer(input: {
         if (tried.size > 1 && state.openai.provider === "opencode-go") {
           state.modelNote = `Modelo activo de OpenCode Go: ${model}.`;
         }
+        if (tried.size > 1 && state.openai.provider === "openrouter") {
+          state.modelNote = `Modelo activo de OpenRouter Free: ${model}.`;
+        }
         return;
       } catch (error) {
         lastError = error;
@@ -549,6 +618,13 @@ export async function* streamAnswer(input: {
             state.availableModels,
             state.openai.chatModel,
           )) {
+            if (!tried.has(next)) {
+              queue.push(next);
+            }
+          }
+        }
+        if (state.openai.provider === "openrouter") {
+          for (const next of openRouterChatCandidates(originalModel)) {
             if (!tried.has(next)) {
               queue.push(next);
             }

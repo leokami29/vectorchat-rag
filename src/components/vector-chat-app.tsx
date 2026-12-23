@@ -2,7 +2,9 @@
 
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { hasSeenChatTour, startChatTour } from "@/components/chat-tour";
 import { CitationText } from "@/components/citation-text";
+import { PortfolioCredit } from "@/components/portfolio-credit";
 import { LIMITS } from "@/lib/rag/limits";
 import type { DocumentRecord, EngineStatus, RetrievedChunk } from "@/lib/rag/types";
 
@@ -19,9 +21,6 @@ interface ChatMessage {
 }
 
 function apiError(payload: { error?: string }, fallback: string): string {
-  if (payload.error === "unauthorized") {
-    return "Hay que iniciar sesión para usar VectorChat.";
-  }
   return payload.error || fallback;
 }
 
@@ -59,6 +58,8 @@ export function VectorChatApp() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
   const [fileLabel, setFileLabel] = useState("Ningún archivo seleccionado");
+  const tourStarted = useRef(false);
+  const askRef = useRef<(question: string) => Promise<void>>(async () => undefined);
 
   async function refreshLibrary() {
     const [statusResponse, documentsResponse] = await Promise.all([
@@ -175,6 +176,46 @@ export function VectorChatApp() {
   }
 
   const starters = status?.starterQuestions ?? [];
+  const exampleQuestion =
+    starters.find((question) => question.includes("plan Pro")) ?? starters[0] ?? "";
+
+  function launchTour() {
+    startChatTour({
+      openLibrary: () => {
+        setSidebarOpen(true);
+        setInspectorOpen(false);
+      },
+      openInspector: () => {
+        setInspectorOpen(true);
+        setSidebarOpen(false);
+      },
+      closePanels: () => {
+        setSidebarOpen(false);
+        setInspectorOpen(false);
+      },
+      askExample: () => {
+        if (exampleQuestion) {
+          void askRef.current(exampleQuestion);
+        }
+      },
+    });
+  }
+
+  useEffect(() => {
+    if (!status || documents.length === 0 || tourStarted.current) {
+      return;
+    }
+    if (hasSeenChatTour()) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      tourStarted.current = true;
+      launchTour();
+    }, 450);
+    return () => window.clearTimeout(timer);
+    // El recorrido solo debe arrancar una vez, cuando la sala ya cargó.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, documents.length]);
 
   async function ask(question: string) {
     const message = question.trim();
@@ -395,21 +436,27 @@ export function VectorChatApp() {
   const thresholdLabel = useMemo(() => `${Math.round(threshold * 100)}%`, [threshold]);
   const overlayOpen = sidebarOpen || inspectorOpen;
 
+  useEffect(() => {
+    askRef.current = ask;
+  });
+
   return (
-    <div className="vc-chat">
+    <div className="vc-chat vc-folio">
       <header className="vc-chat-header">
         <div className="vc-chat-brand">
-          <div className="min-w-0">
-            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--vc-signal)]">
-              Chat interactivo
-            </p>
-            <h1 className="truncate font-serif text-xl tracking-tight text-[var(--vc-text)] sm:text-2xl">
-              VectorChat
-            </h1>
-          </div>
-          <Link href="/" className="vc-chat-link">
-            Presentación
+          <Link href="/" className="vc-folio-mark">
+            <span className="vc-folio-stamp">VC</span>
+            <span>
+              <span className="vc-kicker">Sala de consulta</span>
+              <span className="vc-folio-name">VectorChat</span>
+            </span>
           </Link>
+          <div className="vc-chat-brand-meta">
+            <Link href="/" className="vc-chat-link">
+              Volver al mostrador
+            </Link>
+            <PortfolioCredit className="vc-credit-compact" />
+          </div>
         </div>
 
         <div className="vc-chat-tools">
@@ -424,13 +471,20 @@ export function VectorChatApp() {
           <div className="vc-chat-actions">
             <button
               type="button"
+              className="vc-button-primary vc-chat-help"
+              onClick={() => launchTour()}
+            >
+              Cómo se usa
+            </button>
+            <button
+              type="button"
               className="vc-chat-chip vc-show-below-lg"
               onClick={() => {
                 setSidebarOpen(true);
                 setInspectorOpen(false);
               }}
             >
-              Documentos
+              Los libros
             </button>
             <button
               type="button"
@@ -440,7 +494,7 @@ export function VectorChatApp() {
                 setSidebarOpen(false);
               }}
             >
-              Inspector
+              La página
               {activeChunks.length > 0 ? ` · ${activeChunks.length}` : ""}
             </button>
             <button
@@ -498,15 +552,17 @@ export function VectorChatApp() {
         ) : null}
 
         <aside
+          id="tour-libros"
           className={`vc-chat-side ${sidebarOpen ? "vc-chat-side-open" : ""}`}
         >
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <h2 className="font-serif text-lg text-[var(--vc-text)]">Base de conocimiento</h2>
+              <p className="vc-folio-index">Los libros</p>
+              <h2 className="font-serif text-lg text-[var(--vc-text)]">Documentos de la sala</h2>
               <p className="text-xs text-[var(--vc-muted)]">
                 {status
-                  ? `${status.documentCount} documentos · ${status.chunkCount} fragmentos`
-                  : "Cargando índice…"}
+                  ? `${status.documentCount} documentos listos para preguntar`
+                  : "Cargando los libros…"}
               </p>
             </div>
             <button
@@ -522,7 +578,7 @@ export function VectorChatApp() {
             {documents.map((document) => (
               <article
                 key={document.id}
-                className="rounded-xl border border-[var(--vc-line)] bg-[var(--vc-raised)] p-3"
+                className="vc-chat-book"
               >
                 <button
                   type="button"
@@ -540,7 +596,7 @@ export function VectorChatApp() {
                   <span className="rounded-full bg-[var(--vc-signal-soft)] px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--vc-signal-text)]">
                     {document.isSample ? "Ejemplo" : "Personalizado"}
                   </span>
-                  {document.isSample ? null : (
+                  {document.canDelete ? (
                     <button
                       type="button"
                       className="min-h-10 px-2 text-xs text-[var(--vc-danger)]"
@@ -548,7 +604,7 @@ export function VectorChatApp() {
                     >
                       Eliminar
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </article>
             ))}
@@ -577,36 +633,39 @@ export function VectorChatApp() {
             </div>
           ) : null}
 
-          <div className="mt-5 space-y-3 rounded-xl border border-[var(--vc-line)] bg-[var(--vc-raised)] p-3">
-            <h3 className="text-sm font-medium text-[var(--vc-text)]">Agregar un documento</h3>
+          <div id="tour-subir" className="vc-chat-add">
+            <p className="vc-folio-index">Opcional</p>
+            <h3 className="text-sm font-medium text-[var(--vc-text)]">Agregar tu propio texto</h3>
             <p className="text-xs leading-5 text-[var(--vc-muted)]">
-              Sube un archivo o pega un texto. VectorChat lo parte en fragmentos y lo deja
-              listo para preguntar.
+              Si no subes nada, igual puedes preguntar: los ejemplos ya están listos.
             </p>
-            <label className="block text-xs text-[var(--vc-muted)]">
-              Tamaño de cada fragmento: {chunkSize}
-              <input
-                type="range"
-                min={LIMITS.minChunkSize}
-                max={LIMITS.maxChunkSize}
-                step={20}
-                value={chunkSize}
-                onChange={(event) => setChunkSize(Number(event.target.value))}
-                className="mt-1 w-full accent-[var(--vc-signal)]"
-              />
-            </label>
-            <label className="block text-xs text-[var(--vc-muted)]">
-              Cuánto se solapan: {overlap}
-              <input
-                type="range"
-                min={LIMITS.minOverlap}
-                max={LIMITS.maxOverlap}
-                step={10}
-                value={overlap}
-                onChange={(event) => setOverlap(Number(event.target.value))}
-                className="mt-1 w-full accent-[var(--vc-signal)]"
-              />
-            </label>
+            <details className="vc-chat-advanced">
+              <summary>Ajustes avanzados</summary>
+              <label className="mt-2 block text-xs text-[var(--vc-muted)]">
+                Tamaño de cada fragmento: {chunkSize}
+                <input
+                  type="range"
+                  min={LIMITS.minChunkSize}
+                  max={LIMITS.maxChunkSize}
+                  step={20}
+                  value={chunkSize}
+                  onChange={(event) => setChunkSize(Number(event.target.value))}
+                  className="mt-1 w-full accent-[var(--vc-signal)]"
+                />
+              </label>
+              <label className="mt-2 block text-xs text-[var(--vc-muted)]">
+                Cuánto se solapan: {overlap}
+                <input
+                  type="range"
+                  min={LIMITS.minOverlap}
+                  max={LIMITS.maxOverlap}
+                  step={10}
+                  value={overlap}
+                  onChange={(event) => setOverlap(Number(event.target.value))}
+                  className="mt-1 w-full accent-[var(--vc-signal)]"
+                />
+              </label>
+            </details>
             <label className="block cursor-pointer rounded-lg border border-dashed border-[var(--vc-signal)]/40 bg-[var(--vc-canvas)] px-3 py-3 text-xs text-[var(--vc-signal-text)]">
               Elegir archivo .txt, .md o .pdf
               <input
@@ -645,38 +704,42 @@ export function VectorChatApp() {
               onClick={() => void ingestJson()}
               className="w-full rounded-lg bg-[var(--vc-signal)] px-3 py-3 text-sm font-medium text-[var(--vc-signal-ink)] disabled:opacity-40"
             >
-              {ingesting ? "Indexando…" : "Guardar en la base"}
+              {ingesting ? "Guardando…" : "Guardar este texto"}
             </button>
           </div>
         </aside>
 
-        <main className="vc-chat-main">
+        <main id="tour-mostrador" className="vc-chat-main">
           <div
             ref={messagesRef}
             className="vc-chat-messages"
             onScroll={onMessagesScroll}
           >
             {messages.length === 0 ? (
-              <section className="vc-chat-empty">
-                <h2 className="font-serif text-2xl text-[var(--vc-text)]">
-                  Pregunta sobre los documentos
+              <section id="tour-preguntas" className="vc-chat-empty">
+                <p className="vc-folio-index">Empieza aquí · no hace falta saber nada</p>
+                <h2 className="mt-2 font-serif text-2xl text-[var(--vc-text)]">
+                  Elige una pregunta y mira de dónde sale la respuesta
                 </h2>
-                <p className="mt-2 text-sm leading-6 text-[var(--vc-muted)]">
-                  Ya hay documentos de ejemplo. Elige una pregunta o escribe la tuya.
-                  La respuesta muestra de qué fragmento salió cada dato.
-                </p>
+                <ol className="vc-chat-recipe">
+                  <li>Toca una pregunta de la lista.</li>
+                  <li>Lee la respuesta.</li>
+                  <li>Toca el número [1] para ver la página exacta.</li>
+                </ol>
                 <div className="mt-4 flex flex-col gap-2">
                   {starters.length === 0 ? (
-                    <p className="text-sm text-[var(--vc-faint)]">Cargando preguntas de ejemplo…</p>
+                    <p className="text-sm text-[var(--vc-faint)]">Preparando preguntas fáciles…</p>
                   ) : (
-                    starters.map((question) => (
+                    starters.map((question, index) => (
                       <button
                         key={question}
+                        id={index === 0 ? "tour-pregunta-pro" : undefined}
                         type="button"
                         disabled={busy}
                         onClick={() => void ask(question)}
-                        className="vc-starter"
+                        className={`vc-starter ${index === 0 ? "vc-starter-first" : ""}`}
                       >
+                        {index === 0 ? "Empieza por esta: " : ""}
                         {question}
                       </button>
                     ))
@@ -716,7 +779,7 @@ export function VectorChatApp() {
                 )}
                 {message.role === "assistant" && message.chunks && message.chunks.length > 0 ? (
                   <p className="mt-2 text-xs text-[var(--vc-faint)]">
-                    Toca una cita para ver el fragmento en el inspector.
+                    Toca el número, por ejemplo [1], para ver la página de donde salió.
                   </p>
                 ) : null}
               </article>
@@ -729,7 +792,7 @@ export function VectorChatApp() {
             </button>
           ) : null}
 
-          <form onSubmit={onSubmit} className="vc-composer">
+          <form id="tour-composer" onSubmit={onSubmit} className="vc-composer">
             <label className="sr-only" htmlFor="pregunta">
               Pregunta
             </label>
@@ -743,7 +806,7 @@ export function VectorChatApp() {
                 resizeComposer();
               }}
               onKeyDown={onComposerKey}
-              placeholder="Escribe una pregunta"
+              placeholder="Escribe tu pregunta, por ejemplo: ¿Cuánto cuesta el plan Pro?"
               className="vc-composer-input"
             />
             <button
@@ -758,14 +821,16 @@ export function VectorChatApp() {
         </main>
 
         <aside
+          id="tour-inspector"
           className={`vc-chat-inspector ${inspectorOpen ? "vc-chat-inspector-open" : ""}`}
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="font-serif text-lg text-[var(--vc-text)]">Inspector RAG</h2>
+              <p className="vc-folio-index">La página citada</p>
+              <h2 className="font-serif text-lg text-[var(--vc-text)]">Prueba de la respuesta</h2>
               <p className="mt-1 text-xs leading-5 text-[var(--vc-muted)]">
-                Aquí ves los fragmentos que usó la última respuesta y qué tan parecidos
-                son a tu pregunta.
+                Aquí aparece el trozo exacto que usó el chat. Si el dato no está aquí,
+                no deberías creerlo.
               </p>
             </div>
             <button
@@ -777,38 +842,41 @@ export function VectorChatApp() {
             </button>
           </div>
 
-          <label className="mt-4 block text-xs text-[var(--vc-muted)]">
-            Cuántos fragmentos buscar: {topK}
-            <input
-              type="range"
-              min={LIMITS.minTopK}
-              max={LIMITS.maxTopK}
-              step={1}
-              value={topK}
-              onChange={(event) => setTopK(Number(event.target.value))}
-              className="mt-1 w-full accent-[var(--vc-accent)]"
-            />
-          </label>
-          <label className="mt-3 block text-xs text-[var(--vc-muted)]">
-            Parecido mínimo: {thresholdLabel}
-            <input
-              type="range"
-              min={0}
-              max={0.8}
-              step={0.01}
-              value={threshold}
-              onChange={(event) => setThreshold(Number(event.target.value))}
-              className="mt-1 w-full accent-[var(--vc-accent)]"
-            />
-          </label>
-          <p className="mt-2 text-[11px] leading-4 text-[var(--vc-faint)]">
-            Estos controles se aplican en la siguiente pregunta.
-          </p>
+          <details className="vc-chat-advanced mt-4">
+            <summary>Ajustes avanzados</summary>
+            <label className="mt-2 block text-xs text-[var(--vc-muted)]">
+              Cuántos fragmentos buscar: {topK}
+              <input
+                type="range"
+                min={LIMITS.minTopK}
+                max={LIMITS.maxTopK}
+                step={1}
+                value={topK}
+                onChange={(event) => setTopK(Number(event.target.value))}
+                className="mt-1 w-full accent-[var(--vc-accent)]"
+              />
+            </label>
+            <label className="mt-3 block text-xs text-[var(--vc-muted)]">
+              Parecido mínimo: {thresholdLabel}
+              <input
+                type="range"
+                min={0}
+                max={0.8}
+                step={0.01}
+                value={threshold}
+                onChange={(event) => setThreshold(Number(event.target.value))}
+                className="mt-1 w-full accent-[var(--vc-accent)]"
+              />
+            </label>
+            <p className="mt-2 text-[11px] leading-4 text-[var(--vc-faint)]">
+              Estos controles se aplican en la siguiente pregunta.
+            </p>
+          </details>
 
           <div className="mt-4 space-y-3">
             {activeChunks.length === 0 ? (
               <p className="rounded-xl border border-dashed border-[var(--vc-line)] p-3 text-sm text-[var(--vc-muted)]">
-                Haz una pregunta para ver los fragmentos recuperados.
+                Haz una pregunta. Aquí verás la página exacta que usó la respuesta.
               </p>
             ) : (
               activeChunks.map((chunk) => {

@@ -1,4 +1,4 @@
-export type LlmProvider = "openai" | "opencode-go" | "compatible";
+export type LlmProvider = "openai" | "opencode-go" | "openrouter" | "compatible";
 
 export interface OpenAIConfig {
   apiKey: string;
@@ -13,6 +13,13 @@ export interface OpenAIConfig {
 
 export const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
 export const OPENCODE_GO_DEFAULT_MODEL = "kimi-k2.7-code";
+
+export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+export const OPENROUTER_DEFAULT_MODEL = "openrouter/free";
+export const OPENROUTER_FALLBACK_MODEL =
+  "meta-llama/llama-3.3-70b-instruct:free";
+export const OPENROUTER_HTTP_REFERER = "https://vectorchat.apps.grok.bot";
+export const OPENROUTER_APP_TITLE = "VectorChat";
 
 const OPENCODE_GO_CHAT_PREFERENCE = [
   "kimi-k2.7-code",
@@ -55,6 +62,10 @@ export function isOpenCodeGoKey(apiKey: string): boolean {
   return apiKey.startsWith("oc_sk_");
 }
 
+export function isOpenRouterKey(apiKey: string): boolean {
+  return apiKey.startsWith("sk-or-v1-");
+}
+
 export function isChatModelId(id: string): boolean {
   return !/embedding|decision|whisper|tts|moderation|dall-e/i.test(id);
 }
@@ -90,6 +101,10 @@ export function openCodeChatCandidates(
   );
 }
 
+export function openRouterChatCandidates(current: string): string[] {
+  return [...new Set([current, OPENROUTER_FALLBACK_MODEL])];
+}
+
 export function getOpenAIConfig(): OpenAIConfig | null {
   const apiKey = readEnv("OPENAI_API_KEY");
   if (!apiKey) {
@@ -97,25 +112,44 @@ export function getOpenAIConfig(): OpenAIConfig | null {
   }
 
   const opencodeGo = isOpenCodeGoKey(apiKey);
+  const openRouter = isOpenRouterKey(apiKey);
   const baseUrlEnv = readEnv("OPENAI_BASE_URL");
-  const modelEnv = readEnv("OPENAI_MODEL");
+  const modelEnv = readEnv("OPENAI_CHAT_MODEL") || readEnv("OPENAI_MODEL");
   const embeddingEnv = readEnv("OPENAI_EMBEDDING_MODEL");
   const baseUrl = normalizeBaseUrl(
-    baseUrlEnv || (opencodeGo ? OPENCODE_GO_BASE_URL : ""),
+    baseUrlEnv ||
+      (opencodeGo
+        ? OPENCODE_GO_BASE_URL
+        : openRouter
+          ? OPENROUTER_BASE_URL
+          : ""),
   );
+
+  const provider: LlmProvider = opencodeGo
+    ? "opencode-go"
+    : openRouter
+      ? "openrouter"
+      : baseUrl.includes("api.openai.com")
+        ? "openai"
+        : "compatible";
 
   return {
     apiKey,
     baseUrl,
     chatModel:
-      modelEnv || (opencodeGo ? OPENCODE_GO_DEFAULT_MODEL : "gpt-4o-mini"),
+      modelEnv ||
+      (opencodeGo
+        ? OPENCODE_GO_DEFAULT_MODEL
+        : openRouter
+          ? OPENROUTER_DEFAULT_MODEL
+          : "gpt-4o-mini"),
     embeddingModel: embeddingEnv || "text-embedding-3-small",
-    provider: opencodeGo
-      ? "opencode-go"
-      : baseUrl.includes("api.openai.com")
-        ? "openai"
-        : "compatible",
-    supportsEmbeddings: opencodeGo ? Boolean(embeddingEnv) : true,
+    provider,
+    supportsEmbeddings: opencodeGo
+      ? Boolean(embeddingEnv)
+      : openRouter
+        ? false
+        : true,
     modelLocked: Boolean(modelEnv),
     sessionId: crypto.randomUUID(),
   };
@@ -129,6 +163,10 @@ export function providerHeaders(config: OpenAIConfig): Record<string, string> {
   };
   if (config.provider === "opencode-go") {
     headers["x-opencode-session"] = config.sessionId;
+  }
+  if (config.provider === "openrouter") {
+    headers["HTTP-Referer"] = OPENROUTER_HTTP_REFERER;
+    headers["X-Title"] = OPENROUTER_APP_TITLE;
   }
   return headers;
 }

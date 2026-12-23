@@ -52,9 +52,15 @@ export async function* streamOpenAIAnswer(options: {
 
   if (!response.ok || !response.body) {
     const detail = await response.text();
+    const hint =
+      response.status === 429
+        ? " rate limit"
+        : response.status === 401 || response.status === 403
+          ? " unauthorized"
+          : "";
     throw new Error(
       detail.slice(0, 280) ||
-        `El proveedor de chat respondió ${response.status}.`,
+        `El proveedor de chat respondió ${response.status}.${hint}`,
     );
   }
 

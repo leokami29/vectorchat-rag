@@ -3,6 +3,7 @@ export const LIMITS = {
   maxTextChars: 80_000,
   maxTitleChars: 120,
   maxDocuments: 24,
+  maxDocumentsPerViewer: 4,
   maxChunksTotal: 900,
   maxChunksPerDocument: 180,
   maxMessageChars: 2_000,

@@ -98,7 +98,12 @@ export class LocalVectorStore implements VectorStore {
   ): Promise<RetrievedChunk[]> {
     const scored: RetrievedChunk[] = [];
 
+    const allowed = options.documentIds ? new Set(options.documentIds) : null;
+
     for (const document of this.documents.values()) {
+      if (allowed && !allowed.has(document.id)) {
+        continue;
+      }
       for (const chunk of document.chunks) {
         const similarity = cosineSimilarity(queryEmbedding, chunk.embedding);
         if (similarity < options.threshold) {
@@ -137,6 +142,7 @@ export class LocalVectorStore implements VectorStore {
       sourceName: document.sourceName,
       content: document.content,
       isSample: document.isSample,
+      ownerId: document.ownerId ?? null,
       chunkCount: document.chunks.length,
       createdAt: document.createdAt,
     };

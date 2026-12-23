@@ -1,14 +1,21 @@
-import { privateJson, requireViewer } from "@/lib/rag/access";
+import {
+  privateJson,
+  publicError,
+  requireViewer,
+  type ViewerSession,
+} from "@/lib/rag/access";
 import { IngestError } from "@/lib/rag/extract-text";
 import { deleteCustomDocument, getDocumentDetail } from "@/lib/rag/runtime";
 
-function errorResponse(error: unknown) {
+function errorResponse(error: unknown, viewer?: ViewerSession) {
   if (error instanceof IngestError) {
-    return privateJson({ error: error.message }, error.status);
+    return privateJson({ error: error.message }, error.status, viewer);
   }
-  const message =
-    error instanceof Error ? error.message : "No se pudo completar la operación.";
-  return privateJson({ error: message }, 500);
+  return privateJson(
+    { error: publicError(error, "No se pudo completar la operación.") },
+    500,
+    viewer,
+  );
 }
 
 export async function GET(
@@ -22,13 +29,13 @@ export async function GET(
 
   try {
     const { id } = await params;
-    const detail = await getDocumentDetail(id);
+    const detail = await getDocumentDetail(id, viewer.sub);
     if (!detail) {
-      return privateJson({ error: "El documento no existe." }, 404);
+      return privateJson({ error: "El documento no existe." }, 404, viewer);
     }
-    return privateJson(detail);
+    return privateJson(detail, 200, viewer);
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, viewer);
   }
 }
 
@@ -43,9 +50,9 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    await deleteCustomDocument(id);
-    return privateJson({ ok: true });
+    await deleteCustomDocument(id, viewer.sub);
+    return privateJson({ ok: true }, 200, viewer);
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, viewer);
   }
 }

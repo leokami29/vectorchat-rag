@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PortfolioCredit } from "@/components/portfolio-credit";
 import { ButtonLink } from "@/components/ui/button";
 
 const STEPS = [
@@ -620,6 +621,10 @@ export function LandingPage() {
           </div>
         </section>
       </main>
+
+      <footer className="vc-folio-footer">
+        <PortfolioCredit />
+      </footer>
     </div>
   );
 }
